@@ -6,6 +6,7 @@ Attenders:
 
 - Web apps and scripts can now import attenders and run it directly, without running the command.
   For example: `attenders.run(attenders.parse_args(['--attendance', '4/8']), out=stream)`.
+- Add --dry-run option to report what would be added to or removed from tags/flows, without actually doing so.
 
 ## v1.3.0:
 

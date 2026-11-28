@@ -213,20 +213,28 @@ class Attenders:
         people = self.filter_by_flow_tag(people, args.filters, message='Specified with --in')
         print(f"* Identified {peoplize(len(people))}:", ', '.join(f"{p.first_name} {p.last_name}" for p in people) or 'nobody')
 
+        # With --dry-run, read ChurchSuite to predict each outcome but do not change any tag or flow
+        dry_run = args.dry_run
+        would = 'would be ' if dry_run else ''
+        dry_removed = set()  # (flow_id, person_id) of people a dry run would remove from a flow, so they may be re-added
+
         # Remove the identified people from a tag if --remove-from-tag specified
         # Do this first so that --add-to-tag takes precedence if both are specified (to match flow behaviour, see below)
         if args.remove_from_tag and people:
             for tag_name in args.remove_from_tag:
                 tag_id = get_tag_id(tag_name, message='Specified with --remove-from-tag')
                 unremoved = []
-                for person in people:
+                if dry_run:
+                    tagged = self.get_tag_members(tag_name, message='Specified with --remove-from-tag')
+                    unremoved = [person for person in people if person.id not in tagged]
+                for person in [] if dry_run else people:
                     try:
                         cs.delete(f'{args.module}/tag_resources', tag_id=tag_id, **{module.id: person.id})
                     except requests.exceptions.HTTPError as e:
                         if e.response.status_code != 404:
                             raise
                         unremoved.append(person)
-                print(f"{peoplize(len(people)-len(unremoved))} removed from tag '{tag_name}'")
+                print(f"{peoplize(len(people)-len(unremoved))} {would}removed from tag '{tag_name}'")
                 if unremoved:
                     print(f"  excluding {len(unremoved)} not in the tag:", ', '.join(f"{p.first_name} {p.last_name}" for p in unremoved))
 
@@ -234,9 +242,9 @@ class Attenders:
         if args.add_to_tag and people:
             for tag_name in args.add_to_tag:
                 tag_id = get_tag_id(tag_name, message='Specified with --add-to-tag')
-                for person in people:
+                for person in [] if dry_run else people:
                     cs.post(f'{args.module}/tag_resources', tag_id=tag_id, person=dict(id=person.id, type=module.type))
-                print(f"{peoplize(len(people))} added to tag '{tag_name}'")
+                print(f"{peoplize(len(people))} {would}added to tag '{tag_name}'")
 
         # Remove the identified people from a flow if --remove-from-flow specified
         # Do this before add-to-flow so that someone can use both switches to move someone to a different stage
@@ -251,13 +259,16 @@ class Attenders:
                     if not tracking:
                         unremoved.append(person)
                         continue
+                    if dry_run:
+                        dry_removed.add((flow_id, person.id))
+                        continue
                     try:
                         cs.delete(f'{args.module}/flow_trackings', tracking.id)
                     except requests.exceptions.HTTPError as e:
                         if e.response.status_code != 404:
                             raise
                         unremoved.append(person)
-                print(f"{peoplize(len(people)-len(unremoved))} removed from flow '{flow_name}'")
+                print(f"{peoplize(len(people)-len(unremoved))} {would}removed from flow '{flow_name}'")
                 if unremoved:
                     print(f"  excluding {len(unremoved)} not in the flow:", ', '.join(f"{p.first_name} {p.last_name}" for p in unremoved))
 
@@ -275,14 +286,19 @@ class Attenders:
                 if not stage_id:
                     raise NoStage(f"Stage '{stage}' not found in flow '{flow_name}' specified in --add-to-flow")
                 unadded = []
-                for person in people:
+                if dry_run:
+                    # Predict who ChurchSuite would refuse (409) because they are already in the flow
+                    trackings = cs.get(f'{args.module}/flow_trackings', flow_ids=[flow_id], **{module.id + 's': [p.id for p in people]})
+                    tracked = {t.person.id for t in trackings}
+                    unadded = [p for p in people if p.id in tracked and (flow_id, p.id) not in dry_removed]
+                for person in [] if dry_run else people:
                     try:
                         cs.post(f'{args.module}/flow_trackings', flow_id=flow_id, stage_id=stage_id, person=dict(id=person.id, type=module.type))
                     except requests.exceptions.HTTPError as e:
                         if e.response.status_code != 409:
                             raise
                         unadded.append(person)
-                print(f"{peoplize(len(people)-len(unadded))} added to flow '{flow_name}'")
+                print(f"{peoplize(len(people)-len(unadded))} {would}added to flow '{flow_name}'")
                 if unadded:
                     print(f"  excluding {len(unadded)} already in the flow:", ', '.join(f"{p.first_name} {p.last_name}" for p in unadded))
 
@@ -347,6 +363,9 @@ def build_parser():
              "To move someone to a different stage in the flow, you can specify both --remove-from-flow and --add-to-flow on the same command line.")
     parser.add_argument('--remove-from-flow', type=parse_csv, default=list(),
         help="Remove from the comma-separated list of flows any people identified as regulars/irregulars.")
+
+    parser.add_argument('-d', '--dry-run', action='store_true',
+        help="Report what would be added to or removed from tags/flows, without actually doing so.")
 
     parser.add_argument('-v', '--verbose', action='count', default=0, 
         help="Increase verbosity level (e.g., -vv); "
