@@ -349,8 +349,9 @@ def build_parser():
         help="Remove from the comma-separated list of flows any people identified as regulars/irregulars.")
 
     parser.add_argument('-v', '--verbose', action='count', default=0, 
-        help="Increase verbosity level (e.g., -vv) to, for example, "
-            "print all regulars and irregulars found before they are filtered by any flows/tags specified by --in.")
+        help="Increase verbosity level (e.g., -vv); "
+            "-v prints all regulars and irregulars found before filtering by --in; -vv also enables debug logging.")
+
     parser.add_argument('--version', action='store_true', 
         help="Print version number of this script and exit.")
 
