@@ -4,6 +4,7 @@ In addition to the Python library, this site contains user tools for ChurchSuite
 
 1. [DocExport Tool](https://github.com/berwynhoyt/pychurchsuite/blob/main/README-docexport.md) – create beautiful church service plans as a Word document.
 2. [PyChurchSuite (below)](#pychurchsuite-python-library) – Python library for simple ChurchSuite scripting (used to create DocExport Tool).
+   * [attenders](https://github.com/berwynhoyt/pychurchsuite/blob/main/churchsuite/tools/README.md) – command line tool to move new regulars into a newcomer flow and irregular members into a followup flow (say, once a week); it also lets you automate moving members of other tags into flows.
 
 ## PyChurchSuite Python Library
 
