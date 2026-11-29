@@ -135,7 +135,7 @@ class Attenders:
         if not args.attendance: return people
         # Merge in attendance records for each person
         records = attendance_records(self.cs, weeks=args.attendance[2])
-        self.print(f"Examining {len(records)} sunday attendances recorded in the past {args.attendance[2]} weeks.")
+        logging.info(f"Examining {len(records)} sunday attendances recorded in the past {args.attendance[2]} weeks.")
         add_attendance(self.cs, people, records)
         # Categorise people by attendance frequency
         attender_by_freq = defaultdict(list)
@@ -203,7 +203,7 @@ class Attenders:
         return [p for p in people if (not has_inclusions or p.id in inclusions) and p.id not in exclusions]
 
     def run(self):
-        """ Select people and update their tags/flows as specified by self.args """
+        """ Select people and update their tags/flows as specified by self.args. Return a list of people who were removed or added. """
         args, cs, module, print = self.args, self.cs, self.module, self.print
         get_tag_id, get_flow_id = self.get_tag_id, self.get_flow_id
 
@@ -211,40 +211,54 @@ class Attenders:
         people = cs.get(f'{args.module}/{module.people}', status='active', q=args.fuzzy_filter if args.fuzzy_filter else None)  # fetch everyone
         people = self.filter_by_attendance(people)
         people = self.filter_by_flow_tag(people, args.filters, message='Specified with --in')
-        print(f"* Identified {peoplize(len(people))}:", ', '.join(f"{p.first_name} {p.last_name}" for p in people) or 'nobody')
+        if args.verbose or not args.has_action:
+            print(f"* Identified {peoplize(len(people))}:", ', '.join(f"{p.first_name} {p.last_name}" for p in people) or 'nobody')
 
         # With --dry-run, read ChurchSuite to predict each outcome but do not change any tag or flow
         dry_run = args.dry_run
         would = 'would be ' if dry_run else ''
         dry_removed = set()  # (flow_id, person_id) of people a dry run would remove from a flow, so they may be re-added
+        untagged = set()  # (tag_id, person_id) of people removed (or a dry run would remove) from a tag, so they may be re-added
+        actioned = {}  # person_id: person, for everyone touched by any action
 
         # Remove the identified people from a tag if --remove-from-tag specified
         # Do this first so that --add-to-tag takes precedence if both are specified (to match flow behaviour, see below)
         if args.remove_from_tag and people:
             for tag_name in args.remove_from_tag:
                 tag_id = get_tag_id(tag_name, message='Specified with --remove-from-tag')
-                unremoved = []
+                unremoved = []  # List of people who were identified for action but weren't removed because they weren't in the tag
                 if dry_run:
                     tagged = self.get_tag_members(tag_name, message='Specified with --remove-from-tag')
                     unremoved = [person for person in people if person.id not in tagged]
-                for person in [] if dry_run else people:
-                    try:
-                        cs.delete(f'{args.module}/tag_resources', tag_id=tag_id, **{module.id: person.id})
-                    except requests.exceptions.HTTPError as e:
-                        if e.response.status_code != 404:
-                            raise
-                        unremoved.append(person)
-                print(f"{peoplize(len(people)-len(unremoved))} {would}removed from tag '{tag_name}'")
-                if unremoved:
+                else:
+                    for person in people:
+                        try:
+                            cs.delete(f'{args.module}/tag_resources', tag_id=tag_id, **{module.id: person.id})
+                        except requests.exceptions.HTTPError as e:
+                            if e.response.status_code != 404:
+                                raise
+                            unremoved.append(person)
+                removed = [p for p in people if p not in unremoved]
+                print(f"{peoplize(len(removed))} {would}removed from tag '{tag_name}':", ', '.join(f"{p.first_name} {p.last_name}" for p in removed) or 'nobody')
+                if unremoved and args.verbose:
                     print(f"  excluding {len(unremoved)} not in the tag:", ', '.join(f"{p.first_name} {p.last_name}" for p in unremoved))
+                actioned.update((p.id, p) for p in removed)
+                untagged.update((tag_id, p.id) for p in removed)
 
         # Add the identified people to a tag if --add-to-tag specified
         if args.add_to_tag and people:
             for tag_name in args.add_to_tag:
                 tag_id = get_tag_id(tag_name, message='Specified with --add-to-tag')
-                for person in [] if dry_run else people:
+                # Skip people already in the tag. Members may be cached from before a --remove-from-tag, so allow for that.
+                tagged = self.get_tag_members(tag_name, message='Specified with --add-to-tag')
+                unadded = [p for p in people if p.id in tagged and (tag_id, p.id) not in untagged]
+                added = [p for p in people if p not in unadded]
+                for person in [] if dry_run else added:
                     cs.post(f'{args.module}/tag_resources', tag_id=tag_id, person=dict(id=person.id, type=module.type))
-                print(f"{peoplize(len(people))} {would}added to tag '{tag_name}'")
+                print(f"{peoplize(len(added))} {would}added to tag '{tag_name}':", ', '.join(f"{p.first_name} {p.last_name}" for p in added) or 'nobody')
+                if unadded and args.verbose:
+                    print(f"  excluding {len(unadded)} already in the tag:", ', '.join(f"{p.first_name} {p.last_name}" for p in unadded))
+                actioned.update((p.id, p) for p in added)
 
         # Remove the identified people from a flow if --remove-from-flow specified
         # Do this before add-to-flow so that someone can use both switches to move someone to a different stage
@@ -253,7 +267,7 @@ class Attenders:
                 flow_id = get_flow_id(flow_name, message='Specified with --remove-from-flow')
                 trackings = cs.get(f'{args.module}/flow_trackings', flow_ids=[flow_id], **{module.id + 's': [p.id for p in people]})
                 trackings = {t.person.id: t for t in trackings}
-                unremoved = []
+                unremoved = []  # List of people who were identified for action but weren't removed because they weren't in the flow
                 for person in people:
                     tracking = trackings.get(person.id)
                     if not tracking:
@@ -268,9 +282,11 @@ class Attenders:
                         if e.response.status_code != 404:
                             raise
                         unremoved.append(person)
-                print(f"{peoplize(len(people)-len(unremoved))} {would}removed from flow '{flow_name}'")
-                if unremoved:
+                removed = [p for p in people if p not in unremoved]
+                print(f"{peoplize(len(removed))} {would}removed from flow '{flow_name}':", ', '.join(f"{p.first_name} {p.last_name}" for p in removed) or 'nobody')
+                if unremoved and args.verbose:
                     print(f"  excluding {len(unremoved)} not in the flow:", ', '.join(f"{p.first_name} {p.last_name}" for p in unremoved))
+                actioned.update((p.id, p) for p in removed)
 
         # Add the identified people to a flow if --add-to-flow specified
         if args.add_to_flow and people:
@@ -285,29 +301,34 @@ class Attenders:
                 stage_id = stages[0].id if stage == '' else cs.id_by_name(stages, stage)
                 if not stage_id:
                     raise NoStage(f"Stage '{stage}' not found in flow '{flow_name}' specified in --add-to-flow")
-                unadded = []
+                unadded = [] # List of people who were identified but not added because they were already in the flow
                 if dry_run:
                     # Predict who ChurchSuite would refuse (409) because they are already in the flow
                     trackings = cs.get(f'{args.module}/flow_trackings', flow_ids=[flow_id], **{module.id + 's': [p.id for p in people]})
                     tracked = {t.person.id for t in trackings}
                     unadded = [p for p in people if p.id in tracked and (flow_id, p.id) not in dry_removed]
-                for person in [] if dry_run else people:
-                    try:
-                        cs.post(f'{args.module}/flow_trackings', flow_id=flow_id, stage_id=stage_id, person=dict(id=person.id, type=module.type))
-                    except requests.exceptions.HTTPError as e:
-                        if e.response.status_code != 409:
-                            raise
-                        unadded.append(person)
-                print(f"{peoplize(len(people)-len(unadded))} {would}added to flow '{flow_name}'")
-                if unadded:
+                else:
+                    for person in people:
+                        try:
+                            cs.post(f'{args.module}/flow_trackings', flow_id=flow_id, stage_id=stage_id, person=dict(id=person.id, type=module.type))
+                        except requests.exceptions.HTTPError as e:
+                            if e.response.status_code != 409:
+                                raise
+                            unadded.append(person)
+                added = [p for p in people if p not in unadded]
+                print(f"{peoplize(len(added))} {would}added to flow '{flow_name}':", ', '.join(f"{p.first_name} {p.last_name}" for p in added) or 'nobody')
+                if unadded and args.verbose:
                     print(f"  excluding {len(unadded)} already in the flow:", ', '.join(f"{p.first_name} {p.last_name}" for p in unadded))
+                actioned.update((p.id, p) for p in added)
 
+        return list(actioned.values())
 
 def run(args, cs=None, out=None):
     """ Select people and update their tags/flows as specified by args from parse_args().
         See Attenders.__init__() for cs and out. Raise AttendersError or churchsuite.ChurchError on failure.
+        Return a list of people who were removed or added.
     """
-    Attenders(args, cs, out).run()
+    return Attenders(args, cs, out).run()
 
 def parse_attendance(freq):
     """ Parse attendance frequency argument of style: [<]4/8. """
@@ -327,7 +348,7 @@ def build_parser():
     """ Return the argparse parser for attenders options """
     parser = argparse.ArgumentParser(
         prog='attenders',  # rather than sys.argv[0], which is e.g. gunicorn when parse_args() is called from a web app
-        usage="%(prog)s [--help] [options]",
+        usage="%(prog)s [--help] [options] [filters] [actions]",
         formatter_class=argparse.RawDescriptionHelpFormatter,  # keep the description's line breaks
         description=
             "Select people who are regular or irregular and/or people who are in a tag or flow.\n"
@@ -342,40 +363,42 @@ def build_parser():
     # Select a different module than addressbook
     parser.add_argument('--module', type=str, default='addressbook', choices=modules,
         help="Select people from which module (default=addressbook)")
+    parser.add_argument('-d', '--dry-run', action='store_true',
+        help="Report what would be added to or removed from tags/flows, without actually doing so.")
+    parser.add_argument('-v', '--verbose', action='count', default=0, 
+        help="Increase verbosity level (e.g., -vv); "
+            "-v prints all regulars and irregulars found before filtering by --in; -vv also enables debug logging.")
+    parser.add_argument('--version', action='store_true', 
+        help="Print version number of this script and exit.")
+    # For quick debugging using only one person, allows selecting a few people by fuzzy name search
+    parser.add_argument('-f', '--fuzzy-filter', type=str, nargs='?', const='Berwyn Hoyt', default=None, help=argparse.SUPPRESS)
 
+    ### Filter arguments
+    filters = parser.add_argument_group('filters')
     # Filter by --attendance and flows/tags
-    parser.add_argument('--attendance', type=parse_attendance,
+    filters.add_argument('--attendance', type=parse_attendance,
         help='Select attendance frequency: e.g. 3/8 selects regulars: those who attend at least 3 of 8 weeks; but "<3/8" selects irregulars: those who attend less than that.')
-    parser.add_argument('--in', metavar='flow,-flow,tag,-tag,...', type=parse_csv, default=list(),
+    filters.add_argument('--in', metavar='flow,-flow,tag,-tag,...', type=parse_csv, default=list(),
         help="Include regulars or irregulars only if they are also in ANY of the specified list of flows or tags, and NOT in any of the -flows or -tags. "
             "A typical use would be finding newcomers who aren't members and aren't in a flow: regulars 4/8 --in=-Members,-Followup. "
             "Another example to find members who haven't come for a while: irregulars 1/8 --in=Members,-Followup. "
             "Note: Flow/tag names that contain spaces must be enclose in quotes.")
-    # Taging
-    parser.add_argument('--add-to-tag', type=parse_csv, default=list(),
-        help="Add to the specified comma-spearated list of tags any people identified as regulars/irregulars.")
-    parser.add_argument('--remove-from-tag', type=parse_csv, default=list(),
-        help="Remove from the comma-separated list of tags any people identified as regulars/irregulars.")
 
+    ### Action arguments
+    actions = parser.add_argument_group('actions')
+    # Taging
+    actions.add_argument('--add-to-tag', type=parse_csv, default=list(),
+        help="Add to the specified comma-spearated list of tags any people identified as regulars/irregulars.")
+    actions.add_argument('--remove-from-tag', type=parse_csv, default=list(),
+        help="Remove from the comma-separated list of tags any people identified as regulars/irregulars.")
     # Flow assignments
-    parser.add_argument('--add-to-flow', type=parse_csv,
+    actions.add_argument('--add-to-flow', type=parse_csv,
         help="Add to the specified comma-separated list of flow/stage any people identified as regulars/irregulars. Each flow may be followed by /stage (default=first). "
              "To move someone to a different stage in the flow, you can specify both --remove-from-flow and --add-to-flow on the same command line.")
-    parser.add_argument('--remove-from-flow', type=parse_csv, default=list(),
+    actions.add_argument('--remove-from-flow', type=parse_csv, default=list(),
         help="Remove from the comma-separated list of flows any people identified as regulars/irregulars.")
 
-    parser.add_argument('-d', '--dry-run', action='store_true',
-        help="Report what would be added to or removed from tags/flows, without actually doing so.")
-
-    parser.add_argument('-v', '--verbose', action='count', default=0, 
-        help="Increase verbosity level (e.g., -vv); "
-            "-v prints all regulars and irregulars found before filtering by --in; -vv also enables debug logging.")
-
-    parser.add_argument('--version', action='store_true', 
-        help="Print version number of this script and exit.")
-
-    # For quick debugging using only one person, allows selecting a few people by fuzzy name search
-    parser.add_argument('-f', '--fuzzy-filter', type=str, nargs='?', const='Berwyn Hoyt', default=None, help=argparse.SUPPRESS)
+    parser.actions = actions._group_actions
     return parser
 
 def parse_args(argv=None):
@@ -386,6 +409,10 @@ def parse_args(argv=None):
     # ChurchSuite only records attendance for addressbook contacts
     if args.attendance and args.module != 'addressbook':
         parser.error("--attendance only works with --module=addressbook")
+
+    # Set a flag to indicate whether any actions were specified. Used to print identified people only if no actions were specified
+    args.has_action = any(getattr(args, action.dest) != action.default for action in parser.actions)
+
     return args
 
 def main(argv=None):

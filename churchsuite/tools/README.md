@@ -38,8 +38,7 @@ Add them to the first stage of the `Followup` flow:
 ```sh
 $ attenders --attendance 4/8 --in=-Members,-Followup --add-to-flow Followup
 Examining 8 sunday attendances recorded in the past 8 weeks.
-* Identified 2 people: Jane Citizen, John Smith
-2 people added to flow 'Followup'
+2 people added to flow 'Followup': Jane Citizen, John Smith
 ```
 
 Find members who came to fewer than 2 of the last 8 Sundays, skipping anyone shut in or already in follow-up:
@@ -143,7 +142,7 @@ So you can move people to a new flow stage by removing and re-adding them in one
 $ attenders --in Followup --remove-from-flow Followup --add-to-flow Followup/Visited
 ```
 
-People already in a flow are skipped by `--add-to-flow`, and reported as such.
+People already in a tag or flow are skipped by the matching `--add-to-*` option, and listed with `-v`.
 Likewise, people not in a tag or flow are skipped by the matching `--remove-from-*` option.
 
 ## Other Options
