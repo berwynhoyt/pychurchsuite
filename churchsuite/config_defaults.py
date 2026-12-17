@@ -12,7 +12,6 @@ OAUTH_CLIENT_ID = ''  # Leave empty ('') to use the 'client_id' field given in t
 
 # Client secrets if you use specific user authentication as a particular API_enabled user (for Churchsuite class rather than ChurchsuiteApp).
 # Especially useful if you are running python churchsuite script on your local computer rather than as a web app.
-# These should probably not be stored on a public server like GAE. If you need to supply user credentials, put them in Google Secret Manager.
 USER_CLIENT_ID = None
 USER_CLIENT_SECRET = None
 

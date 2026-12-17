@@ -2,5 +2,5 @@
 
 pychurchsuite >= 1.3.0
 
-# Required only when deployed on Google Cloud Run or Google App Engine
+# Required only when deployed on, say, Google Cloud Run
 gunicorn >= 25.3.0

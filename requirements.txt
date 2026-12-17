@@ -4,5 +4,5 @@
 # Install this package from the current directory, which also installs its dependencies
 .
 
-# Required only when deployed on Google App Engine
+# Required only when deployed on, say, Google Cloud Run
 gunicorn >= 25.3.0
