@@ -14,15 +14,20 @@ You can run this for free, hosted on Google Cloud Run. It's minimal, so it will 
 
 **Secrets:** If there's a risk that team members might have access to your cloud server, you should not deploy app passwords in config.py. Instead use Google Secrets Manager. It's not hard in Python, but the recipe is beyond the scope of this README.
 
-### Keeping image storage free
+**Keeping storage free:** The `deploy.sh` script deletes old builds after deploying a new one to [Google Cloud Artifact Registry](https://console.cloud.google.com/artifacts). This is because each image is about 0.2GB and free tier covers 0.5GB of total storage per billing account. So it prevents build-up so you don't need to set up an Artifact Registry cleanup policy to make google delete old images automatically.
 
-After deploying an 'image' make sure you remove old images from [Google Cloud Artifact Registry](https://console.cloud.google.com/artifacts). Each image is about 0.2GB and free tier covers 0.5GB of total storage per billing account. Or you can set up an Artifact Registry cleanup policy so google deletes old images automatically.
+### Making Your Own App
 
 The repository's [`main.py`](main.py) simply runs `docexport_web`. To deploy a different app, alter the `Procfile`.
 
-To start your own app, copy the [`example-app`](example-app) directory. It contains a minimal `main.py`, and `requirements.txt` that installs pychurchsuite from PyPI. Now the app will be running on the URL that the command supplies, typically: `https://[APP_NAME]-[HASH]-[REGION].a.run.app/`.
+To start designing your own app, copy the [`example-app`](example-app) directory. It contains a minimal `main.py`, and `requirements.txt` that installs pychurchsuite from PyPI. Now the app will be running on the URL that the command supplies, typically: `https://[APP_NAME]-[HASH]-[REGION].a.run.app/`.
 
-**Custom domain:** To change Cloud Run's ugly URL, you have to have a domain of your own and map it as follows:
+### Custom domain
 
-1. Verify domain ownership in [Google Search Console](https://search.google.com/search-console), using the same Google account as your Cloud Run project.
-2. Run `gcloud run domain-mappings create --service [APP_NAME] --domain [yourdomain] --region [REGION]`. This tells you exactly which DNS record to add at your registrar: typically a `CNAME` to `ghs.googlehosted.com` for a subdomain, or `A`/`AAAA` records for an apex domain.
+To replace Cloud Run's ugly URL with a domain of your own, e.g. `docexport.yourchurch.org`, serve the app through [Firebase Hosting](https://firebase.google.com/docs/hosting/cloud-run). It is free, and forwards every request to your Cloud Run app. You only need to do this once. Later runs of `deploy.sh` are served automatically.
+
+Cloud Run's own domain mappings are simpler, but they are still in preview. They also only work in [a few regions](https://docs.cloud.google.com/run/docs/mapping-custom-domains), which exclude e.g. `australia-southeast1`.
+
+1. Install **Firebase tools** with: `npm install -g firebase-tools`
+2. Run: `./firebase-setup.sh <gcloud_project_id> <gcloud_region> <app_name> [site]`. Your app will now also be served at `https://[SITE].web.app`. Give each app in the same project its own site name.
+3. In the Firebase console page that the script prints, go to `Hosting and Serverless` / `Hosting` and click `View` on the new site you just made. Click `Add custom domain` and enter your domain. Add the DNS records it shows at your registrar: typically a `TXT` record to verify ownership, and an `A` record. The HTTPS certificate can take a few hours to arrive.
